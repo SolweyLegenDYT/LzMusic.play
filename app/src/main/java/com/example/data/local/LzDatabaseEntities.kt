@@ -60,3 +60,15 @@ data class FavoriteArtistEntity(
 data class SavedAlbumEntity(
     @PrimaryKey val albumName: String
 )
+
+@Entity(tableName = "local_tracks")
+data class LocalTrackEntity(
+    @PrimaryKey val id: String,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val durationMs: Long,
+    val audioUri: String,
+    val coverUri: String? = null,
+    val addedAt: Long = System.currentTimeMillis()
+)

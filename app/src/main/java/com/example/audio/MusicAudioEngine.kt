@@ -1,8 +1,12 @@
 package com.example.audio
 
+import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.media.MediaPlayer
+import android.media.audiofx.Equalizer
+import android.net.Uri
 import com.example.data.model.EqualizerPreset
 import com.example.data.model.GrooveStyle
 import com.example.data.model.Song
@@ -23,17 +27,21 @@ import kotlin.math.pow
 import kotlin.math.sin
 
 /**
- * Offline polyphonic music synthesizer backed by Android AudioTrack.
- * Generates lush, genre-tailored chord progressions, warm bass, sparkle arpeggios,
- * and subtle rhythmic grooves with real-time volume, speed (0.5x..2x), seeking,
- * and EQ DSP filtering.
+ * Dual-mode audio engine:
+ * 1) Plays real audio files from the user's phone via Android MediaPlayer + real hardware Equalizer.
+ * 2) Plays built-in demo songs offline via polyphonic AudioTrack synthesizer.
+ * Both support play/pause, seek, volume, speed (0.5x..2x), and EQ presets.
  */
 class MusicAudioEngine(
+    private val context: Context,
     private val onTrackCompleted: () -> Unit
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var renderJob: Job? = null
+    private var pollJob: Job? = null
     private var audioTrack: AudioTrack? = null
+    private var mediaPlayer: MediaPlayer? = null
+    private var mediaEqualizer: Equalizer? = null
 
     private val sampleRate = 22_050
 
@@ -48,33 +56,182 @@ class MusicAudioEngine(
     @Volatile private var volumeLevel: Float = 0.85f
     @Volatile private var eqPreset: EqualizerPreset = EqualizerPreset.NEON
     @Volatile private var internalPositionMs: Double = 0.0
+    @Volatile private var usingMediaPlayer: Boolean = false
+    @Volatile private var isMediaPrepared: Boolean = false
 
     fun loadSong(song: Song, startPositionMs: Long = 0L, autoPlay: Boolean = true) {
+        stopActivePlayback()
         currentSong = song
-        internalPositionMs = startPositionMs.coerceIn(0L, song.durationMs).toDouble()
-        _positionMs.value = internalPositionMs.toLong()
-        if (autoPlay) {
-            play()
+        val startMs = startPositionMs.coerceIn(0L, song.durationMs)
+        internalPositionMs = startMs.toDouble()
+        _positionMs.value = startMs
+
+        if (!song.audioUri.isNullOrBlank()) {
+            usingMediaPlayer = true
+            isMediaPrepared = false
+            prepareAndStartMediaPlayer(song.audioUri, startMs, autoPlay)
         } else {
-            pause()
+            usingMediaPlayer = false
+            if (autoPlay) {
+                play()
+            } else {
+                _isPlaying.value = false
+            }
+        }
+    }
+
+    private fun prepareAndStartMediaPlayer(uriString: String, startMs: Long, autoPlay: Boolean) {
+        releaseMediaPlayer()
+        val mp = MediaPlayer()
+        mediaPlayer = mp
+        runCatching {
+            mp.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+            )
+            mp.setDataSource(context, Uri.parse(uriString))
+            mp.setVolume(volumeLevel, volumeLevel)
+            mp.setOnPreparedListener { player ->
+                isMediaPrepared = true
+                attachEqualizer(player.audioSessionId)
+                if (startMs > 0L) runCatching { player.seekTo(startMs.toInt()) }
+                applyMediaPlayerSpeed(player, playbackSpeed)
+                if (autoPlay) {
+                    runCatching { player.start() }
+                    _isPlaying.value = true
+                    startMediaPolling()
+                } else {
+                    _isPlaying.value = false
+                }
+            }
+            mp.setOnCompletionListener {
+                _isPlaying.value = false
+                pollJob?.cancel()
+                currentSong?.let { _positionMs.value = it.durationMs }
+                onTrackCompleted()
+            }
+            mp.setOnErrorListener { _, _, _ ->
+                _isPlaying.value = false
+                isMediaPrepared = false
+                pollJob?.cancel()
+                true
+            }
+            mp.prepareAsync()
+        }.onFailure {
+            _isPlaying.value = false
+            isMediaPrepared = false
+            releaseMediaPlayer()
+        }
+    }
+
+    private fun attachEqualizer(audioSessionId: Int) {
+        runCatching { mediaEqualizer?.release() }
+        mediaEqualizer = runCatching {
+            Equalizer(0, audioSessionId).apply {
+                enabled = true
+                applyEqualizerToHardware(this, eqPreset)
+            }
+        }.getOrNull()
+    }
+
+    private fun applyEqualizerToHardware(eq: Equalizer, preset: EqualizerPreset) {
+        runCatching {
+            val range = eq.bandLevelRange ?: return
+            val minLevel = range[0].toInt()
+            val maxLevel = range[1].toInt()
+            val numBands = eq.numberOfBands.toInt()
+            for (b in 0 until numBands) {
+                val presetIdx = if (numBands <= 1) 0 else ((b * (preset.bands.size - 1)) / (numBands - 1))
+                val norm = preset.bands[presetIdx.coerceIn(0, preset.bands.lastIndex)]
+                val level = if (norm >= 0f) (norm * maxLevel).toInt() else (-norm * minLevel).toInt()
+                eq.setBandLevel(b.toShort(), level.coerceIn(minLevel, maxLevel).toShort())
+            }
+        }
+    }
+
+    private fun applyMediaPlayerSpeed(player: MediaPlayer, speed: Float) {
+        runCatching {
+            val params = player.playbackParams
+            params.speed = speed.coerceIn(0.5f, 2.0f)
+            if (player.isPlaying) {
+                player.playbackParams = params
+            } else {
+                // On some devices setting playbackParams while paused starts playback; guard it.
+                player.playbackParams = params.setSpeed(speed.coerceIn(0.5f, 2.0f))
+                if (!_isPlaying.value && player.isPlaying) {
+                    player.pause()
+                }
+            }
         }
     }
 
     fun play() {
-        if (currentSong == null) return
-        if (_isPlaying.value && renderJob?.isActive == true) return
-        _isPlaying.value = true
-        startRenderLoop()
+        val song = currentSong ?: return
+        if (usingMediaPlayer) {
+            val mp = mediaPlayer
+            if (mp != null && isMediaPrepared) {
+                runCatching {
+                    mp.setVolume(volumeLevel, volumeLevel)
+                    mp.start()
+                    applyMediaPlayerSpeed(mp, playbackSpeed)
+                    _isPlaying.value = true
+                    startMediaPolling()
+                }
+            } else if (!song.audioUri.isNullOrBlank()) {
+                prepareAndStartMediaPlayer(song.audioUri, _positionMs.value, autoPlay = true)
+            }
+        } else {
+            if (_isPlaying.value && renderJob?.isActive == true) return
+            _isPlaying.value = true
+            startRenderLoop()
+        }
     }
 
     fun pause() {
         _isPlaying.value = false
+        if (usingMediaPlayer) {
+            pollJob?.cancel()
+            pollJob = null
+            runCatching {
+                if (isMediaPrepared && mediaPlayer?.isPlaying == true) {
+                    mediaPlayer?.pause()
+                }
+            }
+        } else {
+            renderJob?.cancel()
+            renderJob = null
+            runCatching {
+                audioTrack?.pause()
+                audioTrack?.flush()
+            }
+        }
+    }
+
+    private fun stopActivePlayback() {
+        _isPlaying.value = false
         renderJob?.cancel()
         renderJob = null
+        pollJob?.cancel()
+        pollJob = null
         runCatching {
             audioTrack?.pause()
             audioTrack?.flush()
         }
+        releaseMediaPlayer()
+    }
+
+    private fun releaseMediaPlayer() {
+        isMediaPrepared = false
+        runCatching { mediaEqualizer?.release() }
+        mediaEqualizer = null
+        runCatching {
+            mediaPlayer?.stop()
+            mediaPlayer?.reset()
+            mediaPlayer?.release()
+        }
+        mediaPlayer = null
     }
 
     fun seekTo(positionMs: Long) {
@@ -82,18 +239,45 @@ class MusicAudioEngine(
         val clamped = positionMs.coerceIn(0L, song.durationMs)
         internalPositionMs = clamped.toDouble()
         _positionMs.value = clamped
+        if (usingMediaPlayer && isMediaPrepared) {
+            runCatching { mediaPlayer?.seekTo(clamped.toInt()) }
+        }
     }
 
     fun setSpeed(speed: Float) {
         playbackSpeed = speed.coerceIn(0.5f, 2.0f)
+        if (usingMediaPlayer && isMediaPrepared) {
+            mediaPlayer?.let { if (_isPlaying.value) applyMediaPlayerSpeed(it, playbackSpeed) }
+        }
     }
 
     fun setVolume(volume: Float) {
         volumeLevel = volume.coerceIn(0f, 1f)
+        if (usingMediaPlayer) {
+            runCatching { mediaPlayer?.setVolume(volumeLevel, volumeLevel) }
+        }
     }
 
     fun setEqualizerPreset(preset: EqualizerPreset) {
         eqPreset = preset
+        mediaEqualizer?.let { applyEqualizerToHardware(it, preset) }
+    }
+
+    private fun startMediaPolling() {
+        pollJob?.cancel()
+        pollJob = scope.launch {
+            while (isActive && _isPlaying.value && usingMediaPlayer) {
+                val mp = mediaPlayer
+                if (mp != null && isMediaPrepared) {
+                    runCatching {
+                        val pos = mp.currentPosition.toLong()
+                        internalPositionMs = pos.toDouble()
+                        _positionMs.value = pos
+                    }
+                }
+                delay(200L)
+            }
+        }
     }
 
     private fun startRenderLoop() {
@@ -130,11 +314,9 @@ class MusicAudioEngine(
             val chunkSamples = 1024
             val pcm = ShortArray(chunkSamples)
             val chunkDurationMs = (chunkSamples * 1000.0) / sampleRate
-
-            // Simple 1-pole low-pass / high-pass states for EQ shaping
             var lpState = 0.0
 
-            while (isActive && _isPlaying.value) {
+            while (isActive && _isPlaying.value && !usingMediaPlayer) {
                 val song = currentSong ?: break
                 val recipe = song.synthRecipe
                 val speed = playbackSpeed
@@ -150,7 +332,6 @@ class MusicAudioEngine(
                     val beatInBar = (tSec % barDurSec) / beatDurSec
                     val chord = recipe.chordOffsets[barIndex % recipe.chordOffsets.size]
 
-                    // Warm pad chord
                     var pad = 0.0
                     val chordEnv = 0.55 + 0.45 * sin((beatInBar / 4.0) * PI).coerceAtLeast(0.0)
                     for (offset in chord) {
@@ -159,7 +340,6 @@ class MusicAudioEngine(
                     }
                     pad *= chordEnv
 
-                    // Soft bass
                     val bassFreq = midiToHz(recipe.rootMidi + chord.first() - 12)
                     val bassEnv = when (recipe.style) {
                         GrooveStyle.REGGAETON_DEMBOW -> exp(-((beatInBar % 1.0) * 3.8))
@@ -168,7 +348,6 @@ class MusicAudioEngine(
                     }
                     val bass = sin(2.0 * PI * bassFreq * tSec) * 0.28 * bassEnv
 
-                    // Melodic shimmer / arpeggio
                     val arpStep = (beatInBar * 2.0).toInt() % chord.size
                     val arpLocal = (beatInBar * 2.0) % 1.0
                     val arpFreq = midiToHz(recipe.rootMidi + chord[arpStep] + 12)
@@ -186,7 +365,6 @@ class MusicAudioEngine(
                     val arp = (sin(2.0 * PI * arpFreq * tSec) + 0.25 * sin(4.0 * PI * arpFreq * tSec)) *
                         exp(-arpLocal * arpDecay) * arpAmp
 
-                    // Gentle soft kick pulse
                     val kickTrigger = when (recipe.style) {
                         GrooveStyle.LOFI_RHODES, GrooveStyle.BALLAD_PIANO -> (beatInBar % 2.0)
                         else -> (beatInBar % 1.0)
@@ -200,13 +378,11 @@ class MusicAudioEngine(
                     }
                     val kick = sin(2.0 * PI * kickFreq * kickTrigger) * exp(-kickTrigger * 11.0) * kickAmp
 
-                    // Combine & apply real EQ bass/mid/treble balance
                     val lowPart = (bass + kick) * eq.bassGain
                     val midPart = pad * eq.midGain
                     val highPart = arp * eq.trebleGain
 
                     val raw = (lowPart + midPart + highPart) * vol * 0.72
-                    // Subtle smoothing filter for silky warm sound (no harsh digital edge)
                     val alpha = when (eq) {
                         EqualizerPreset.CHILL -> 0.22
                         EqualizerPreset.NEON -> 0.58
@@ -240,9 +416,7 @@ class MusicAudioEngine(
     private fun midiToHz(midi: Int): Double = 440.0 * 2.0.pow((midi - 69) / 12.0)
 
     fun release() {
-        _isPlaying.value = false
-        renderJob?.cancel()
-        renderJob = null
+        stopActivePlayback()
         runCatching {
             audioTrack?.stop()
             audioTrack?.release()

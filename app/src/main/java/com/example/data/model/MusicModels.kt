@@ -99,8 +99,12 @@ data class Song(
     val isNewRelease: Boolean = false,
     val releaseYear: Int = 2026,
     val lyrics: List<LyricLine>,
-    val synthRecipe: SynthRecipe
-)
+    val synthRecipe: SynthRecipe,
+    val audioUri: String? = null,
+    val customCoverUri: String? = null
+) {
+    val isLocalDeviceTrack: Boolean get() = !audioUri.isNullOrBlank()
+}
 
 data class SongWithStats(
     val song: Song,

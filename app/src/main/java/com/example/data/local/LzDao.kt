@@ -65,4 +65,13 @@ interface LzDao {
 
     @Query("DELETE FROM saved_albums WHERE albumName = :albumName")
     suspend fun removeSavedAlbum(albumName: String)
+
+    @Query("SELECT * FROM local_tracks ORDER BY addedAt DESC")
+    fun observeLocalTracks(): Flow<List<LocalTrackEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertLocalTrack(entity: LocalTrackEntity)
+
+    @Query("DELETE FROM local_tracks WHERE id = :id")
+    suspend fun deleteLocalTrackById(id: String)
 }

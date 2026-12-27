@@ -236,6 +236,7 @@ fun FullPlayerScreen(
                             ArtworkView(
                                 coverRes = song.coverRes,
                                 tintColor = song.tintColor,
+                                customUri = song.customCoverUri,
                                 cornerRadius = 30.dp,
                                 modifier = Modifier.size(278.dp),
                                 showNeonBorder = true

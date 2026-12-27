@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -157,6 +158,54 @@ fun HomeScreen(
             }
         }
 
+        // Banner to scan/import local phone music
+        if (state.localDeviceSongs.isEmpty()) {
+            item {
+                GlassCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .clickable { onQuickLibraryTab(0) }
+                        .testTag("home_scan_device_banner"),
+                    cornerRadius = 20.dp,
+                    borderColor = NeonMint.copy(alpha = 0.55f)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Brush.linearGradient(listOf(NeonSky, NeonMint))),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Filled.PhoneAndroid,
+                                contentDescription = null,
+                                tint = Color(0xFF0A1B1A),
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Carga la música de tu celular",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = palette.textPrimary
+                            )
+                            Text(
+                                "Toca para escanear o elegir tus archivos MP3",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.textSecondary
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Quick Access 2x2 Grid
         item {
             Column(
@@ -170,7 +219,7 @@ fun HomeScreen(
                         icon = Icons.Filled.Favorite,
                         accent = NeonPink,
                         modifier = Modifier.weight(1f).testTag("quick_liked_tile"),
-                        onClick = { onQuickLibraryTab(1) }
+                        onClick = { onQuickLibraryTab(2) }
                     )
                     QuickTile(
                         title = "Más Reproducidos",
@@ -178,7 +227,7 @@ fun HomeScreen(
                         icon = Icons.Filled.TrendingUp,
                         accent = NeonLavender,
                         modifier = Modifier.weight(1f).testTag("quick_top_tile"),
-                        onClick = { onQuickLibraryTab(2) }
+                        onClick = { onQuickLibraryTab(3) }
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -188,7 +237,7 @@ fun HomeScreen(
                         icon = Icons.Filled.Explore,
                         accent = NeonSky,
                         modifier = Modifier.weight(1f).testTag("quick_unplayed_tile"),
-                        onClick = { onQuickLibraryTab(3) }
+                        onClick = { onQuickLibraryTab(4) }
                     )
                     QuickTile(
                         title = "Sin Internet",
@@ -196,7 +245,7 @@ fun HomeScreen(
                         icon = Icons.Filled.CloudDone,
                         accent = NeonMint,
                         modifier = Modifier.weight(1f).testTag("quick_downloads_tile"),
-                        onClick = { onQuickLibraryTab(4) }
+                        onClick = { onQuickLibraryTab(5) }
                     )
                 }
             }
@@ -482,6 +531,7 @@ private fun SquareSongCard(
             ArtworkView(
                 coverRes = item.song.coverRes,
                 tintColor = item.song.tintColor,
+                customUri = item.song.customCoverUri,
                 cornerRadius = 18.dp,
                 modifier = Modifier.size(132.dp),
                 showNeonBorder = true
@@ -555,6 +605,7 @@ fun SongRowCard(
             ArtworkView(
                 coverRes = item.song.coverRes,
                 tintColor = item.song.tintColor,
+                customUri = item.song.customCoverUri,
                 cornerRadius = 12.dp,
                 modifier = Modifier.size(48.dp)
             )

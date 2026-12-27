@@ -32,7 +32,9 @@ fun ArtworkView(
     showNeonBorder: Boolean = false
 ) {
     val shape = RoundedCornerShape(cornerRadius)
-    val previewPainter = if (LocalInspectionMode.current) painterResource(coverRes) else null
+    val fallbackPainter = if (LocalInspectionMode.current || !customUri.isNullOrBlank()) {
+        painterResource(coverRes)
+    } else null
 
     Box(
         modifier = modifier
@@ -50,8 +52,8 @@ fun ArtworkView(
         AsyncImage(
             model = if (!customUri.isNullOrBlank()) Uri.parse(customUri) else coverRes,
             contentDescription = contentDescription,
-            placeholder = previewPainter,
-            error = previewPainter,
+            placeholder = fallbackPainter,
+            error = fallbackPainter,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
         )

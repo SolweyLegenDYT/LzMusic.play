@@ -6,11 +6,13 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.audio.DeviceMusicScanner
 import com.example.audio.DiscordPresenceManager
 import com.example.audio.MediaSessionController
 import com.example.audio.MusicAudioEngine
 import com.example.data.MusicCatalog
 import com.example.data.MusicRepository
+import com.example.data.model.Song
 import com.example.data.model.AlbumInfo
 import com.example.data.model.AppPreferences
 import com.example.data.model.ArtistInfo
@@ -55,10 +57,13 @@ data class LzMusicUiState(
     val selectedGenre: Genre? = null,
     val isFullPlayerOpen: Boolean = false,
     val showLyricsInPlayer: Boolean = false,
+    val hasAudioPermission: Boolean = false,
+    val isScanningDevice: Boolean = false,
     val discordSnapshot: DiscordPresenceSnapshot = DiscordPresenceManager.buildSnapshot(
         AppPreferences().discordConfig, null, false, 0L
     )
 ) {
+    val localDeviceSongs: List<SongWithStats> get() = allSongs.filter { it.song.isLocalDeviceTrack }
     val likedSongs: List<SongWithStats> get() = allSongs.filter { it.isLiked }
     val topPlayed: List<SongWithStats>
         get() = allSongs.filter { it.playCount > 0 }.sortedByDescending { it.playCount }.take(10)
@@ -158,7 +163,9 @@ private data class LocalPlayerState(
     val searchQuery: String = "",
     val selectedGenre: Genre? = null,
     val isFullPlayerOpen: Boolean = false,
-    val showLyricsInPlayer: Boolean = false
+    val showLyricsInPlayer: Boolean = false,
+    val hasAudioPermission: Boolean = false,
+    val isScanningDevice: Boolean = false
 )
 
 class LzMusicViewModel(
@@ -167,9 +174,12 @@ class LzMusicViewModel(
     private val mediaSessionController: MediaSessionController
 ) : ViewModel() {
 
-    private val audioEngine = MusicAudioEngine(onTrackCompleted = {
-        viewModelScope.launch { handleTrackCompleted() }
-    })
+    private val audioEngine = MusicAudioEngine(
+        context = appContext,
+        onTrackCompleted = {
+            viewModelScope.launch { handleTrackCompleted() }
+        }
+    )
 
     private val localState = MutableStateFlow(
         LocalPlayerState(
@@ -237,6 +247,8 @@ class LzMusicViewModel(
             selectedGenre = local.selectedGenre,
             isFullPlayerOpen = local.isFullPlayerOpen,
             showLyricsInPlayer = local.showLyricsInPlayer,
+            hasAudioPermission = local.hasAudioPermission,
+            isScanningDevice = local.isScanningDevice,
             discordSnapshot = discordSnapshot
         )
     }.stateIn(
@@ -255,6 +267,12 @@ class LzMusicViewModel(
             val initialSong = MusicCatalog.songs.first()
             audioEngine.loadSong(initialSong, startPositionMs = 42_000L, autoPlay = false)
             mediaSessionController.updatePlayback(initialSong, false, 42_000L, prefs.playbackSpeed)
+            // Automatically scan device music if audio permission is already granted
+            val permitted = DeviceMusicScanner.hasAudioPermission(appContext)
+            localState.value = localState.value.copy(hasAudioPermission = permitted)
+            if (permitted) {
+                scanDeviceMusic(silent = true)
+            }
         }
 
         // Periodic sync: persist listen time, save resume position, update MediaSession
@@ -281,10 +299,55 @@ class LzMusicViewModel(
         }
     }
 
+    private fun findSongById(songId: String): Song? {
+        return uiState.value.allSongs.firstOrNull { it.song.id == songId }?.song
+            ?: MusicCatalog.getSongById(songId)
+    }
+
+    fun scanDeviceMusic(silent: Boolean = false) {
+        val permitted = DeviceMusicScanner.hasAudioPermission(appContext)
+        localState.value = localState.value.copy(hasAudioPermission = permitted)
+        if (!permitted) {
+            if (!silent) _events.tryEmit("Concede permiso de audio para ver tu música")
+            return
+        }
+        viewModelScope.launch {
+            localState.value = localState.value.copy(isScanningDevice = true)
+            val count = repository.scanDeviceMusic()
+            localState.value = localState.value.copy(isScanningDevice = false)
+            if (!silent) {
+                _events.emit(
+                    if (count > 0) "$count canciones encontradas en tu celular"
+                    else "No se encontraron archivos de música"
+                )
+            }
+        }
+    }
+
+    fun importAudioUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            // Try to persist read permission for SAF-selected audio files across restarts
+            uris.forEach { uri ->
+                runCatching {
+                    appContext.contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                }
+            }
+            val added = repository.importAudioUris(uris)
+            _events.emit(
+                if (added > 0) "$added canción(es) agregada(s) desde tu celular"
+                else "No se pudo leer el archivo de audio"
+            )
+        }
+    }
+
     fun playSong(songId: String, customQueueIds: List<String>? = null, openPlayer: Boolean = false) {
-        val song = MusicCatalog.getSongById(songId) ?: return
+        val song = findSongById(songId) ?: return
         val newQueue = customQueueIds?.takeIf { it.isNotEmpty() } ?: localState.value.queueIds.ifEmpty {
-            MusicCatalog.songs.map { it.id }
+            uiState.value.allSongs.map { it.song.id }
         }
         localState.value = localState.value.copy(
             currentSongId = songId,
@@ -362,7 +425,7 @@ class LzMusicViewModel(
                     playSong(queue[idx + 1], queue)
                 } else {
                     currentId?.let {
-                        val song = MusicCatalog.getSongById(it)
+                        val song = findSongById(it)
                         if (song != null) mediaSessionController.updatePlayback(song, false, song.durationMs, prefs.playbackSpeed)
                     }
                 }

@@ -253,6 +253,8 @@ private fun LzMusicApp(
                         onAddSongToPlaylist = viewModel::addSongToPlaylist,
                         onRemoveSongFromPlaylist = viewModel::removeSongFromPlaylist,
                         onClearHistory = viewModel::clearHistory,
+                        onScanDeviceMusic = viewModel::scanDeviceMusic,
+                        onImportAudioFiles = viewModel::importAudioUris,
                         contentPadding = statusAwarePadding
                     )
 

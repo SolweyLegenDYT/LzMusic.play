@@ -88,6 +88,7 @@ fun MiniPlayerBar(
                     ArtworkView(
                         coverRes = song.song.coverRes,
                         tintColor = song.song.tintColor,
+                        customUri = song.song.customCoverUri,
                         cornerRadius = 12.dp,
                         modifier = Modifier.size(46.dp),
                         showNeonBorder = true

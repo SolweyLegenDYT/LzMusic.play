@@ -60,6 +60,12 @@ class MediaSessionController(private val context: Context) {
 
     fun updatePlayback(song: Song, isPlaying: Boolean, positionMs: Long, speed: Float) {
         val art = runCatching {
+            if (!song.customCoverUri.isNullOrBlank()) {
+                context.contentResolver.openInputStream(android.net.Uri.parse(song.customCoverUri))?.use {
+                    BitmapFactory.decodeStream(it)
+                }
+            } else null
+        }.getOrNull() ?: runCatching {
             BitmapFactory.decodeResource(context.resources, song.coverRes)
         }.getOrNull()
 

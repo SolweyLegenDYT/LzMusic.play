@@ -1,6 +1,9 @@
 package com.example.ui.screens
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,21 +22,24 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QueueMusic
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -62,6 +68,7 @@ import com.example.ui.components.RainbowGradientText
 import com.example.ui.theme.LocalLzPalette
 import com.example.ui.theme.NeonLavender
 import com.example.ui.theme.NeonMint
+import com.example.audio.DeviceMusicScanner
 import com.example.ui.theme.NeonPink
 import com.example.ui.theme.NeonSky
 import com.example.viewmodel.LzMusicUiState
@@ -79,10 +86,24 @@ fun LibraryScreen(
     onAddSongToPlaylist: (Long, String) -> Unit,
     onRemoveSongFromPlaylist: (Long, String) -> Unit,
     onClearHistory: () -> Unit,
+    onScanDeviceMusic: (Boolean) -> Unit,
+    onImportAudioFiles: (List<Uri>) -> Unit,
     contentPadding: PaddingValues
 ) {
     val palette = LocalLzPalette.current
-    val tabs = listOf("Playlists", "Me Gusta", "Top 10", "No oídos", "Descargas", "Historial")
+    val tabs = listOf("Mi celular", "Playlists", "Me Gusta", "Top 10", "No oídos", "Descargas", "Historial")
+
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) onScanDeviceMusic(false)
+    }
+
+    val audioFilePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) onImportAudioFiles(uris)
+    }
 
     var openPlaylistId by remember { mutableStateOf<Long?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
@@ -177,6 +198,98 @@ fun LibraryScreen(
 
             when (selectedTab) {
                 0 -> {
+                    item {
+                        GlassCard(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp),
+                            cornerRadius = 20.dp,
+                            borderColor = NeonMint.copy(alpha = 0.45f)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        Icons.Filled.PhoneAndroid,
+                                        contentDescription = null,
+                                        tint = NeonMint,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = if (state.localDeviceSongs.isNotEmpty()) {
+                                            "${state.localDeviceSongs.size} canciones en tu celular"
+                                        } else {
+                                            "Música guardada en tu celular"
+                                        },
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = palette.textPrimary,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (state.isScanningDevice) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = NeonMint
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "Escanea automáticamente tus MP3, M4A, WAV o FLAC, o elige archivos manualmente.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.textSecondary
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = {
+                                            if (state.hasAudioPermission) {
+                                                onScanDeviceMusic(false)
+                                            } else {
+                                                audioPermissionLauncher.launch(DeviceMusicScanner.requiredAudioPermission())
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = NeonMint,
+                                            contentColor = Color(0xFF042619)
+                                        ),
+                                        modifier = Modifier.weight(1f).testTag("scan_device_music_btn")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (state.hasAudioPermission) Icons.Filled.Refresh else Icons.Filled.PhoneAndroid,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(17.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            if (state.hasAudioPermission) "Actualizar" else "Escanear",
+                                            maxLines = 1
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = { audioFilePickerLauncher.launch(arrayOf("audio/*")) },
+                                        modifier = Modifier.weight(1f).testTag("import_audio_files_btn")
+                                    ) {
+                                        Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(17.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Elegir audio", maxLines = 1)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    SongListSection(
+                        songs = state.localDeviceSongs,
+                        currentId = state.currentSong?.song?.id,
+                        emptyTitle = "Aún no hay música cargada",
+                        emptySubtitle = "Toca 'Escanear' para permitir acceso a tus audios o 'Elegir audio' para agregar archivos sueltos.",
+                        onPlaySongs = onPlaySongs,
+                        onToggleLike = onToggleLike
+                    )
+                }
+
+                1 -> {
                     if (state.playlists.isEmpty()) {
                         item { EmptyLibraryCard("Aún no tienes playlists", "Crea una lista personalizada con portada y canciones favoritas.") }
                     } else {
@@ -231,7 +344,7 @@ fun LibraryScreen(
                     }
                 }
 
-                1 -> SongListSection(
+                2 -> SongListSection(
                     songs = state.likedSongs,
                     currentId = state.currentSong?.song?.id,
                     emptyTitle = "Mis Me Gusta vacío",
@@ -240,7 +353,7 @@ fun LibraryScreen(
                     onToggleLike = onToggleLike
                 )
 
-                2 -> SongListSection(
+                3 -> SongListSection(
                     songs = state.topPlayed,
                     currentId = state.currentSong?.song?.id,
                     showRank = true,
@@ -250,7 +363,7 @@ fun LibraryScreen(
                     onToggleLike = onToggleLike
                 )
 
-                3 -> SongListSection(
+                4 -> SongListSection(
                     songs = state.unplayedSongs,
                     currentId = state.currentSong?.song?.id,
                     emptyTitle = "¡Ya escuchaste todo!",
@@ -259,7 +372,7 @@ fun LibraryScreen(
                     onToggleLike = onToggleLike
                 )
 
-                4 -> SongListSection(
+                5 -> SongListSection(
                     songs = state.downloadedSongs,
                     currentId = state.currentSong?.song?.id,
                     emptyTitle = "Sin descargas offline",
@@ -268,7 +381,7 @@ fun LibraryScreen(
                     onToggleLike = onToggleLike
                 )
 
-                5 -> {
+                6 -> {
                     if (state.history.isNotEmpty()) {
                         item {
                             Row(

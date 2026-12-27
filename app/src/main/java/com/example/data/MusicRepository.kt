@@ -1,6 +1,9 @@
 package com.example.data
 
 import android.content.Context
+import android.net.Uri
+import com.example.audio.DeviceMusicScanner
+import com.example.audio.DeviceMusicScanner.toSong
 import com.example.data.local.FavoriteArtistEntity
 import com.example.data.local.LzDao
 import com.example.data.local.PlayHistoryEntity
@@ -18,9 +21,11 @@ import com.example.data.model.EqualizerPreset
 import com.example.data.model.LoopMode
 import com.example.data.model.NeonLogoStyle
 import com.example.data.model.PlaylistUi
+import com.example.data.model.Song
 import com.example.data.model.SongWithStats
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -30,7 +35,18 @@ class MusicRepository(
     private val dao: LzDao,
     private val prefs: PreferencesRepository
 ) {
+    private val scannedDeviceSongs = MutableStateFlow<List<Song>>(emptyList())
+
     val preferences: Flow<AppPreferences> = prefs.preferencesFlow
+
+    private val allCatalogSongs: Flow<List<Song>> = combine(
+        scannedDeviceSongs,
+        dao.observeLocalTracks()
+    ) { scanned, imported ->
+        val importedSongs = imported.map { it.toSong() }
+        // Show user's real phone music first, followed by imported tracks and Lz Music demos
+        (importedSongs + scanned + MusicCatalog.songs).distinctBy { it.id }
+    }
 
     val songsWithStats: Flow<List<SongWithStats>> = dao.observeAllSongStats().mapToSongs()
 
@@ -105,20 +121,42 @@ class MusicRepository(
     }
 
     private fun Flow<List<SongStatsEntity>>.mapToSongs(): Flow<List<SongWithStats>> =
-        combine(this, preferences) { entities, _ ->
+        combine(this, allCatalogSongs) { entities, catalog ->
             val map = entities.associateBy { it.songId }
-            MusicCatalog.songs.map { song ->
+            catalog.map { song ->
                 val stats = map[song.id]
                 SongWithStats(
                     song = song,
                     isLiked = stats?.isLiked ?: false,
                     playCount = stats?.playCount ?: 0,
-                    isDownloaded = stats?.isDownloaded ?: false,
+                    isDownloaded = stats?.isDownloaded ?: song.isLocalDeviceTrack,
                     lastPlayedAt = stats?.lastPlayedAt ?: 0L,
                     lastPositionMs = stats?.lastPositionMs ?: 0L
                 )
             }
         }
+
+    suspend fun scanDeviceMusic(): Int {
+        val found = DeviceMusicScanner.scanDeviceMusic(context)
+        scannedDeviceSongs.value = found
+        return found.size
+    }
+
+    suspend fun importAudioUris(uris: List<Uri>): Int {
+        var added = 0
+        for (uri in uris) {
+            val entity = DeviceMusicScanner.importAudioUri(context, uri)
+            if (entity != null) {
+                dao.upsertLocalTrack(entity)
+                added++
+            }
+        }
+        return added
+    }
+
+    suspend fun deleteImportedTrack(id: String) {
+        dao.deleteLocalTrackById(id)
+    }
 
     suspend fun ensureSeeded() {
         val current = dao.getSongStats("neon_corazon")
