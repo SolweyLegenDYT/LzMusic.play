@@ -1,0 +1,27 @@
+<resources>
+    <string name="app_name">Lz Music</string>
+    <string name="notification_channel_releases">Nuevos lanzamientos</string>
+    <string name="notification_channel_releases_desc">Alertas de música nueva y estrenos de tus artistas favoritos</string>
+    <string name="notification_channel_playback">Reproducción de Lz Music</string>
+    <string name="notification_channel_playback_desc">Controles y estado de la canción en curso</string>
+    <string name="cd_album_cover">Portada del álbum</string>
+    <string name="cd_app_logo">Logo de Lz Music</string>
+    <string name="cd_play">Reproducir</string>
+    <string name="cd_pause">Pausar</string>
+    <string name="cd_next">Siguiente canción</string>
+    <string name="cd_previous">Canción anterior</string>
+    <string name="cd_shuffle">Modo aleatorio</string>
+    <string name="cd_loop">Repetir</string>
+    <string name="cd_like">Me gusta</string>
+    <string name="cd_share">Compartir canción</string>
+    <string name="cd_download">Descargar canción</string>
+    <string name="cd_close">Cerrar</string>
+    <string name="cd_back">Volver</string>
+    <string name="cd_add_playlist">Agregar a playlist</string>
+    <string name="cd_settings">Ajustes</string>
+    <string name="cd_profile">Perfil</string>
+    <string name="cd_volume">Volumen</string>
+    <string name="cd_lyrics">Letras karaoke</string>
+    <string name="cd_equalizer">Ecualizador</string>
+    <string name="cd_sleep_timer">Temporizador para dormir</string>
+</resources>

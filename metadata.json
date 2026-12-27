@@ -1,0 +1,6 @@
+{
+  "name": "Lz Music",
+  "description": "Reproductor de música moderno con estilo neon rainbow suave, personalización total, letras karaoke sincronizadas, playlists, ecualizador e integración con Discord Rich Presence.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
